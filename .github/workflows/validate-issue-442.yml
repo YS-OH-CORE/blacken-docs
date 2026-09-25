@@ -1,0 +1,103 @@
+name: Fork Linux verification - issue 442
+
+on:
+  push:
+    branches:
+    - validation/issue-442
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue-442-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Fixed PR / Python ${{ matrix.python-version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+    defaults:
+      run:
+        working-directory: proposed
+    steps:
+    - name: Check out the exact proposed source, independently of the workflow branch
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        repository: YS-OH-CORE/blacken-docs
+        ref: d28bf0041d8231db0b4524d8fe056ddcbe35c199
+        path: proposed
+        persist-credentials: false
+    - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+      with:
+        python-version: ${{ matrix.python-version }}
+        allow-prereleases: true
+    - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      with:
+        version: '0.12.9'
+        enable-cache: false
+    - name: Verify source revision and run the upstream tox command
+      env:
+        PYTHON_VERSION: ${{ matrix.python-version }}
+      run: |
+        test "$(git rev-parse HEAD)" = d28bf0041d8231db0b4524d8fe056ddcbe35c199
+        uvx --with tox-uv tox run -f py$(echo "$PYTHON_VERSION" | tr -d .)
+    - name: Require 100 percent coverage within this job
+      run: |
+        uvx --from 'coverage[toml]==7.15.4' coverage combine
+        uvx --from 'coverage[toml]==7.15.4' coverage report --fail-under=100
+    - name: Publish the observed matrix result
+      env:
+        PYTHON_VERSION: ${{ matrix.python-version }}
+        VALIDATION_SHA: ${{ github.sha }}
+      run: |
+        {
+          echo "## Python $PYTHON_VERSION: tests and 100% coverage passed"
+          echo
+          echo 'Exact proposed source: d28bf0041d8231db0b4524d8fe056ddcbe35c199.'
+          echo 'Original source: 0e24d94e36839eb3ec8dcf1fd843c107bc534a3f.'
+          echo "Verification workflow revision: $VALIDATION_SHA."
+          echo 'The validation branch supplies only this workflow; product code is a separate fixed checkout.'
+          echo 'Prepared by Youngseok Oh (YS-OH-CORE) with Codex assistance. Deployment and upstream adoption are unverified.'
+          echo '한국어: 고정한 제안 커밋에서 테스트와 커버리지 100%를 확인했습니다. 실제 사용 및 수락 여부는 미확인입니다.'
+          echo
+          uvx --from 'coverage[toml]==7.15.4' coverage report --format=markdown
+        } >> "$GITHUB_STEP_SUMMARY"
+
+  regression-proof:
+    name: Python 3.12 / original, regression failure, fixed source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Check out verification instructions from this validation revision
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        path: validation
+        persist-credentials: false
+    - name: Check out the exact original revision
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        repository: adamchainz/blacken-docs
+        ref: 0e24d94e36839eb3ec8dcf1fd843c107bc534a3f
+        path: original
+        persist-credentials: false
+    - name: Check out the exact proposed revision
+      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      with:
+        repository: YS-OH-CORE/blacken-docs
+        ref: d28bf0041d8231db0b4524d8fe056ddcbe35c199
+        path: proposed
+        persist-credentials: false
+    - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+      with:
+        python-version: '3.12'
+    - uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
+      with:
+        version: '0.12.9'
+        enable-cache: false
+    - name: Require the precise before and after outcomes
+      run: python validation/.github/scripts/validate_issue_442.py --original original --patched proposed
